@@ -13,6 +13,8 @@ import net.minecraft.world.entity.player.Player;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 
+import xyz.breadloaf.imguimc.imgui.GameRenderBackend;
+
 import java.util.HashMap;
 import java.util.Map;
 
@@ -27,6 +29,7 @@ public final class ImGuiTextures {
 
     public static int prepare(int glId, boolean linear) {
         if (glId == 0) return 0;
+        if (GameRenderBackend.setLinear(glId, linear)) return glId;
         Boolean state = prepared.get(glId);
         if (state != null && state == linear) return glId;
         int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
@@ -46,8 +49,9 @@ public final class ImGuiTextures {
     }
 
     public static int glId(AbstractTexture texture) {
-        if (texture != null && texture.getTexture() instanceof GlTexture gl && !gl.isClosed()) return gl.glId();
-        return 0;
+        if (texture == null) return 0;
+        if (texture.getTexture() instanceof GlTexture gl) return gl.isClosed() ? 0 : gl.glId();
+        return GameRenderBackend.idOf(texture.getTextureView());
     }
 
     public static int texture(Identifier id, boolean linear) {

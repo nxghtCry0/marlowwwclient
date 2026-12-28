@@ -8,11 +8,6 @@ import imgui.flag.ImGuiKey;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.glfw.GLFW;
 
-/**
- * Polling-based ImGui platform backend for Minecraft 1.21.11's GLFW window. It reads Minecraft's
- * own input state each frame instead of installing GLFW callbacks (which would fight Minecraft's),
- * with scroll and typed characters fed in from mixins.
- */
 public final class GlfwImGuiPlatform {
     private long lastFrameNanos = 0L;
     private static volatile float pendingScrollY = 0f;
@@ -72,7 +67,7 @@ public final class GlfwImGuiPlatform {
         for (int i = 0; i < rawMouseDown.length; i++) {
             rawMouseDown[i] = GLFW.glfwGetMouseButton(handle, i) == GLFW.GLFW_PRESS;
         }
-        boolean capturingBind = com.eclipseware.imnotcheatingyouare.client.clickgui.ImGuiClickGui.isCapturingMouseBind();
+        boolean binding = mc.screen instanceof com.eclipseware.imnotcheatingyouare.client.glassui.screen.GlassUiScreen gs && gs.isListeningForBind();
         for (int i = 0; i < rawMouseDown.length; i++) {
             if (rawMouseDown[i]) {
                 confirmedMouseDown[i] = true;
@@ -83,7 +78,7 @@ public final class GlfwImGuiPlatform {
                 confirmedMouseDown[i] = false;
             }
             if (!confirmedMouseDown[i]) suppressedMouseDown[i] = false;
-            else if (capturingBind) suppressedMouseDown[i] = true;
+            else if (binding) suppressedMouseDown[i] = true;
             io.setMouseDown(i, confirmedMouseDown[i] && !suppressedMouseDown[i]);
         }
 
@@ -92,7 +87,6 @@ public final class GlfwImGuiPlatform {
         io.setKeyAlt(InputConstants.isKeyDown(window, InputConstants.KEY_LALT) || InputConstants.isKeyDown(window, InputConstants.KEY_RALT));
         io.setKeySuper(InputConstants.isKeyDown(window, InputConstants.KEY_LSUPER) || InputConstants.isKeyDown(window, InputConstants.KEY_RSUPER));
 
-        boolean binding = com.eclipseware.imnotcheatingyouare.client.clickgui.ImGuiClickGui.isBinding();
         for (int key : TRACKED_KEYS) {
             io.setKeysDown(key, !binding && InputConstants.isKeyDown(window, key));
         }
@@ -114,12 +108,10 @@ public final class GlfwImGuiPlatform {
             InputConstants.KEY_Z,
     };
 
-    /** Called from a mixin on {@code MouseHandler.onScroll} since GLFW's wheel state is delta-only, not polled. */
     public static void feedScroll(double verticalAmount) {
         pendingScrollY += (float) verticalAmount;
     }
 
-    /** Called from a mixin on {@code KeyboardHandler.charTyped} since typed characters are event-based, not polled. */
     public static void feedChar(int codepoint) {
         pendingChars.add(codepoint);
     }

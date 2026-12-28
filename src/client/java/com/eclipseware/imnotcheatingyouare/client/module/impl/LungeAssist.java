@@ -217,7 +217,7 @@ public class LungeAssist extends Module {
         MultiPlayerGameMode gm = mc.gameMode;
         if (piercing != null && gm != null) {
             gm.piercingAttack(piercing);
-            mc.player.swing(InteractionHand.MAIN_HAND);
+            ModuleUtils.swingHand(mc.player, InteractionHand.MAIN_HAND);
             return;
         }
         if (minecraft instanceof MinecraftAccessor accessor) {

@@ -31,6 +31,7 @@ public class ImguiLoader {
 
     private static GlfwImGuiPlatform imGuiPlatform = null;
     private static ImGuiImplGl3 imGuiGl3 = null;
+    private static boolean gameBackend = false;
 
     private static long windowHandle;
     private static int customFontTextureId = 0;
@@ -139,8 +140,15 @@ public class ImguiLoader {
         initializeImGui();
         imGuiPlatform = new GlfwImGuiPlatform();
         imGuiPlatform.init(handle);
-        initializeGlBackend();
-        backendUsable = backendLinked();
+        gameBackend = GameRenderBackend.needed();
+        if (gameBackend) {
+            ImGui.getIO().setBackendRendererName("imnotcheatingyouare_game");
+            ImGui.getIO().addBackendFlags(ImGuiBackendFlags.RendererHasVtxOffset);
+            backendUsable = true;
+        } else {
+            initializeGlBackend();
+            backendUsable = backendLinked();
+        }
         if (!backendUsable) LOGGER.error("ImGui OpenGL backend failed to link; falling back to the legacy UI");
         rebuildCustomFont(atlasScale(getWindowContentScale()));
         initialized = true;
@@ -160,7 +168,7 @@ public class ImguiLoader {
     }
 
     private static void rebuildCustomFont(float scale) {
-        if (imGuiGl3 == null)
+        if (imGuiGl3 == null && !gameBackend)
             return;
 
         ImGuiIO io = ImGui.getIO();
@@ -170,14 +178,11 @@ public class ImguiLoader {
         fontAtlas.clear();
         labelFont = null;
 
-        ImFontConfig fontConfig = new ImFontConfig();
+        ImFontConfig fontConfig = fontConfig();
         ImFont customFont = null;
 
         try {
             fontConfig.setPixelSnapH(true);
-            fontConfig.setOversampleH(3);
-            fontConfig.setOversampleV(2);
-            fontConfig.setFontDataOwnedByAtlas(true);
 
             byte[] fontBytes = FontExtractor.getFontBytes();
             if (fontBytes != null && fontBytes.length > 0) {
@@ -210,13 +215,10 @@ public class ImguiLoader {
             fontConfig.destroy();
         }
 
-        ImFontConfig labelConfig = new ImFontConfig();
+        ImFontConfig labelConfig = fontConfig();
         try {
             byte[] labelBytes = FontExtractor.getResourceBytes("assets/imnotcheatingyouare/font/rajdhani.ttf");
             if (labelBytes != null && labelBytes.length > 0) {
-                labelConfig.setOversampleH(3);
-                labelConfig.setOversampleV(2);
-                labelConfig.setFontDataOwnedByAtlas(true);
                 labelFont = fontAtlas.addFontFromMemoryTTF(labelBytes, Math.max(12.0f, Math.round(19.0f * scale)), labelConfig);
             }
         } catch (Throwable t) {
@@ -236,6 +238,14 @@ public class ImguiLoader {
         }
     }
 
+    static ImFontConfig fontConfig() {
+        ImFontConfig config = new ImFontConfig();
+        config.setOversampleH(3);
+        config.setOversampleV(2);
+        config.setFontDataOwnedByAtlas(false);
+        return config;
+    }
+
     private static void updateFontsTextureDirect() {
         ImGuiIO io = ImGui.getIO();
         ImFontAtlas fontAtlas = io.getFonts();
@@ -248,6 +258,11 @@ public class ImguiLoader {
         int h = height.get();
         if (w <= 0 || h <= 0 || buffer == null) {
             LOGGER.error("ImGui font atlas generated invalid texture data ({}x{})", w, h);
+            return;
+        }
+
+        if (gameBackend) {
+            fontAtlas.setTexID(GameRenderBackend.uploadFont(buffer, w, h));
             return;
         }
 
@@ -334,6 +349,10 @@ public class ImguiLoader {
         com.mojang.blaze3d.platform.Window fbWindow = net.minecraft.client.Minecraft.getInstance().getWindow();
         if (fbWindow.getWidth() < 64 || fbWindow.getHeight() < 64)
             return;
+        if (gameBackend) {
+            renderFrame();
+            return;
+        }
         int framebuffer = framebufferFor(target);
         if (framebuffer == 0)
             return;
@@ -539,6 +558,10 @@ public class ImguiLoader {
     }
 
     private static void endFrame(long windowPtr) {
+        if (gameBackend) {
+            GameRenderBackend.render(ImGui.getDrawData());
+            return;
+        }
         int drawFramebufferBinding = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         int readFramebufferBinding = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
         int[] viewport = new int[4];
@@ -666,6 +689,15 @@ public class ImguiLoader {
                 GL11.glDeleteTextures(customFontTextureId);
             } catch (Throwable ignored) {}
             customFontTextureId = 0;
+        }
+
+        if (gameBackend) {
+            try {
+                GameRenderBackend.close();
+            } catch (Throwable exception) {
+                LOGGER.warn("Failed to release the ImGui game renderer", exception);
+            }
+            gameBackend = false;
         }
 
         if (imGuiGl3 != null) {

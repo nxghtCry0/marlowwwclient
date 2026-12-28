@@ -1,6 +1,8 @@
 package com.eclipseware.imnotcheatingyouare.client.render;
 
 import com.eclipseware.imnotcheatingyouare.client.module.impl.SelfShader;
+import com.mojang.blaze3d.pipeline.BlendFunction;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -13,6 +15,10 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL33;
+
+import org.joml.Vector3f;
+import org.joml.Vector4f;
+import xyz.breadloaf.imguimc.imgui.GameRenderBackend;
 
 import java.awt.Color;
 
@@ -81,6 +87,7 @@ public final class HandShaderRenderer {
             }
             """;
 
+    private static RenderPipeline gamePipeline;
     private static TextureTarget target;
     private static int program;
     private static int vao;
@@ -94,6 +101,7 @@ public final class HandShaderRenderer {
 
     public static boolean shouldCapture() {
         if (failed || SelfShader.INSTANCE == null || !SelfShader.INSTANCE.hands()) return false;
+        if (GameRenderBackend.needed()) return GameRenderBackend.shaderLoaded("hand_shader");
         if (program == 0) {
             try {
                 if (!createProgram()) failed = true;
@@ -128,6 +136,10 @@ public final class HandShaderRenderer {
         RenderSystem.outputDepthTextureOverride = null;
         capturing = false;
         if (target == null) return;
+        if (GameRenderBackend.needed()) {
+            compositeWithGame(main);
+            return;
+        }
         if (!(target.getColorTexture() instanceof GlTexture hand) || !(main.getColorTexture() instanceof GlTexture dest)) return;
 
         if (program == 0) return;
@@ -202,6 +214,23 @@ public final class HandShaderRenderer {
             toggle(GL11.GL_CULL_FACE, cull);
             GL14.glBlendFuncSeparate(srcRgb, dstRgb, srcA, dstA);
             GL11.glDepthMask(depthMask);
+        }
+    }
+
+    private static void compositeWithGame(RenderTarget main) {
+        try {
+            if (gamePipeline == null) {
+                gamePipeline = GameRenderBackend.screenPipeline("hand_shader", "Sampler0", BlendFunction.TRANSLUCENT);
+            }
+            SelfShader s = SelfShader.INSTANCE;
+            Color c = s.color();
+            Vector4f color = new Vector4f(c.getRed() / 255f, c.getGreen() / 255f, c.getBlue() / 255f, s.fill());
+            Vector3f options = new Vector3f(1.0f + s.outlineWidth() * 1.2f, s.glow(), s.colorMode() == 0 ? 1f : 0f);
+            Vector3f time = new Vector3f((System.nanoTime() - START) / 1_000_000_000f, 0f, 0f);
+            GameRenderBackend.drawScreen(gamePipeline, main.getColorTextureView(), target.getColorTextureView(), color, options, time);
+        } catch (RuntimeException e) {
+            failed = true;
+            System.err.println("[Marlow] Hand shader disabled: " + e);
         }
     }
 
