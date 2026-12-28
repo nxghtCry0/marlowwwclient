@@ -4,6 +4,7 @@ import com.eclipseware.imnotcheatingyouare.client.ImnotcheatingyouareClient;
 import com.eclipseware.imnotcheatingyouare.client.glassui.bridge.ClientNotificationService;
 import com.eclipseware.imnotcheatingyouare.client.glassui.render.StreamproofOverlay;
 import com.eclipseware.imnotcheatingyouare.client.module.Module;
+import com.eclipseware.imnotcheatingyouare.client.module.impl.KeybindList;
 import com.eclipseware.imnotcheatingyouare.client.setting.ConfigManager;
 import com.sun.jna.Function;
 import com.sun.jna.Pointer;
@@ -138,13 +139,11 @@ public final class Boot {
         ImnotcheatingyouareClient client = ImnotcheatingyouareClient.INSTANCE;
         if (client != null && client.moduleManager != null && active) {
             attempt(ConfigManager::save);
-            if (mc.screen != null && mc.screen.getClass().getClassLoader() == Boot.class.getClassLoader()) {
-                attempt(() -> mc.setScreen(null));
-            }
+            closeOwnScreen(mc);
             ClientNotificationService.setSuppressModuleHook(true);
             for (Module module : client.moduleManager.modules) {
                 if (module.isToggled()) {
-                    attempt(module::toggle);
+                    attempt(() -> switchOff(module));
                 }
             }
             attempt(() -> ClientEvents.fire(ClientEvents.START_TICK, mc));
@@ -164,13 +163,24 @@ public final class Boot {
             }
         }
         attempt(ImguiLoader::shutdown);
-        if (mc.screen != null && mc.screen.getClass().getClassLoader() == Boot.class.getClassLoader()) {
-            attempt(() -> mc.setScreen(new TitleScreen()));
-        }
+        closeOwnScreen(mc);
 
         Thread cleanup = new Thread(Boot::cleanUp, "Cleanup");
         cleanup.setDaemon(true);
         cleanup.start();
+    }
+
+    static void switchOff(Module module) {
+        if (module instanceof KeybindList list) {
+            list.setConfirmedDisable(true);
+        }
+        module.toggle();
+    }
+
+    private static void closeOwnScreen(Minecraft mc) {
+        if (mc.screen != null && mc.screen.getClass().getClassLoader() == Boot.class.getClassLoader()) {
+            attempt(() -> mc.setScreen(null));
+        }
     }
 
     private static void attempt(Runnable step) {

@@ -178,14 +178,11 @@ public class ImguiLoader {
         fontAtlas.clear();
         labelFont = null;
 
-        ImFontConfig fontConfig = new ImFontConfig();
+        ImFontConfig fontConfig = fontConfig();
         ImFont customFont = null;
 
         try {
             fontConfig.setPixelSnapH(true);
-            fontConfig.setOversampleH(3);
-            fontConfig.setOversampleV(2);
-            fontConfig.setFontDataOwnedByAtlas(true);
 
             byte[] fontBytes = FontExtractor.getFontBytes();
             if (fontBytes != null && fontBytes.length > 0) {
@@ -218,13 +215,10 @@ public class ImguiLoader {
             fontConfig.destroy();
         }
 
-        ImFontConfig labelConfig = new ImFontConfig();
+        ImFontConfig labelConfig = fontConfig();
         try {
             byte[] labelBytes = FontExtractor.getResourceBytes("assets/imnotcheatingyouare/font/rajdhani.ttf");
             if (labelBytes != null && labelBytes.length > 0) {
-                labelConfig.setOversampleH(3);
-                labelConfig.setOversampleV(2);
-                labelConfig.setFontDataOwnedByAtlas(true);
                 labelFont = fontAtlas.addFontFromMemoryTTF(labelBytes, Math.max(12.0f, Math.round(19.0f * scale)), labelConfig);
             }
         } catch (Throwable t) {
@@ -242,6 +236,14 @@ public class ImguiLoader {
         } catch (Throwable t) {
             LOGGER.error("Failed to build and upload ImGui font texture", t);
         }
+    }
+
+    static ImFontConfig fontConfig() {
+        ImFontConfig config = new ImFontConfig();
+        config.setOversampleH(3);
+        config.setOversampleV(2);
+        config.setFontDataOwnedByAtlas(false);
+        return config;
     }
 
     private static void updateFontsTextureDirect() {
