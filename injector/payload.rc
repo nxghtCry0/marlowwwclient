@@ -1,0 +1,7 @@
+#include "status.h"
+RES_CLIENT_OFFICIAL RCDATA "official.jar"
+RES_CLIENT_INTERMEDIARY RCDATA "intermediary.jar"
+RES_CLIENT_COMMON RCDATA "common.jar"
+RES_LOADER_CLASS RCDATA "MemoryLoader.class"
+RES_LOADER_HANDLER RCDATA "MemoryLoader$1.class"
+RES_LOADER_CONNECTION RCDATA "MemoryLoader$1$1.class"

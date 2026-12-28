@@ -1,0 +1,8 @@
+#include "status.h"
+RES_PAYLOAD_DLL RCDATA "payload.dll"
+RES_FONT_ATLAS RCDATA "satoshi_atlas.png"
+RES_ICON_INJECT RCDATA "log_in.png"
+RES_ICON_GUIDE RCDATA "compass.png"
+RES_ICON_GAME RCDATA "box.png"
+RES_ICON_CLOSE RCDATA "power.png"
+1 24 "app.manifest"
