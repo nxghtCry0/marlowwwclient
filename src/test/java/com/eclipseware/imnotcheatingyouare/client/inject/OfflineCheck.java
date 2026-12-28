@@ -16,6 +16,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.ProtectionDomain;
@@ -35,6 +36,7 @@ import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
+import org.objectweb.asm.tree.VarInsnNode;
 import sun.misc.Unsafe;
 
 public final class OfflineCheck {
@@ -69,6 +71,7 @@ public final class OfflineCheck {
         Map<String, byte[]> content = (Map<String, byte[]>) files.get(loader);
 
         links(loader, content);
+        selfless(content);
         hooks(loader, game);
         String dll = System.getProperty("check.dll");
         if (dll != null) {
@@ -85,6 +88,40 @@ public final class OfflineCheck {
     static void fail(String what, Throwable t) {
         bad++;
         OUT.println("BAD " + what + (t == null ? "" : " " + t));
+    }
+
+    static void selfless(Map<String, byte[]> content) {
+        int checked = 0;
+        for (String line : new String(content.get("hooks.txt"), StandardCharsets.UTF_8).split("\n")) {
+            String[] p = line.split("\t", -1);
+            if (List.of("CALL_ARGUMENT", "CALL_RESULT", "REPLACE_CALL").contains(p[0])) {
+                checked++;
+                if (readsSelf(content, p[4], p[5], p[6])) {
+                    fail(p[4] + "." + p[5] + " needs the hooked object, which moved calls do not have", null);
+                }
+            }
+        }
+        OUT.println(checked + " call hooks work without the hooked object");
+    }
+
+    static boolean readsSelf(Map<String, byte[]> content, String owner, String name, String desc) {
+        ClassNode node = new ClassNode();
+        new ClassReader(content.get(owner + ".class")).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        for (MethodNode method : node.methods) {
+            if (!method.name.equals(name) || !method.desc.equals(desc)) {
+                continue;
+            }
+            boolean loaded = false;
+            for (AbstractInsnNode insn : method.instructions) {
+                loaded |= insn instanceof VarInsnNode v && v.var == 0 && v.getOpcode() == Opcodes.ALOAD;
+                if (loaded && insn instanceof MethodInsnNode m) {
+                    return !m.owner.equals(owner) || m.getOpcode() != Opcodes.INVOKESTATIC
+                            || readsSelf(content, m.owner, m.name, m.desc);
+                }
+            }
+            return loaded;
+        }
+        return true;
     }
 
     static void links(ClassLoader loader, Map<String, byte[]> content) throws Exception {

@@ -10,9 +10,11 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.ConstantDynamic;
@@ -24,6 +26,7 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FrameNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.LdcInsnNode;
@@ -106,7 +109,7 @@ public final class Hooks implements Opcodes {
                     method = m;
                 }
             }
-            if (method == null || !new Placer(node.name, method, hook, kept).place()) {
+            if (method == null || !new Placer(node, method, hook, kept).place()) {
                 PROBLEMS.add(hook.holder + "." + hook.handler + " -> " + hook.owner + "." + hook.method);
             }
         }
@@ -115,23 +118,32 @@ public final class Hooks implements Opcodes {
         return writer.toByteArray();
     }
 
+    private record Place(MethodNode method, MethodInsnNode call) {
+    }
+
     private static final class Placer {
+        private static final String BRIDGE = "mixinextras$bridge$";
+        private static final String WRAPPED = "mixinextras$wrapped$";
+        private final ClassNode node;
         private final String owner;
         private final MethodNode method;
         private final Hook hook;
         private final boolean isStatic;
+        private boolean wantsSelf;
         private final Type[] arguments;
         private final Type result;
         private final InsnList code = new InsnList();
         private final Map<MethodNode, Integer> kept;
         private int firstSlot;
 
-        Placer(String owner, MethodNode method, Hook hook, Map<MethodNode, Integer> kept) {
+        Placer(ClassNode node, MethodNode method, Hook hook, Map<MethodNode, Integer> kept) {
             this.kept = kept;
-            this.owner = owner;
+            this.node = node;
+            this.owner = node.name;
             this.method = method;
             this.hook = hook;
             this.isStatic = (method.access & ACC_STATIC) != 0;
+            this.wantsSelf = !isStatic;
             this.arguments = Type.getArgumentTypes(method.desc);
             this.result = Type.getReturnType(method.desc);
         }
@@ -251,8 +263,8 @@ public final class Hooks implements Opcodes {
         }
 
         private void loadSelf() {
-            if (!isStatic) {
-                code.add(new VarInsnNode(ALOAD, firstSlot));
+            if (wantsSelf) {
+                code.add(isStatic ? new InsnNode(ACONST_NULL) : new VarInsnNode(ALOAD, firstSlot));
             }
         }
 
@@ -392,64 +404,132 @@ public final class Hooks implements Opcodes {
         private boolean aroundCall() {
             int seen = 0;
             boolean placed = false;
-            for (AbstractInsnNode i : method.instructions.toArray()) {
-                if (!(i instanceof MethodInsnNode target) || !target.owner.equals(hook.atOwner)
-                        || !target.name.equals(hook.atName) || !target.desc.equals(hook.atDesc)) {
-                    continue;
-                }
-                if (hook.ordinal >= 0 && seen++ != hook.ordinal) {
-                    continue;
-                }
-                placed = true;
-                code.clear();
-                switch (hook.kind) {
-                    case "BEFORE_CALL" -> {
-                        call();
-                        method.instructions.insertBefore(target, code);
+            for (MethodNode body : bodies()) {
+                for (AbstractInsnNode i : body.instructions.toArray()) {
+                    List<Place> places = new ArrayList<>();
+                    find(body, i, places, new HashSet<>());
+                    if (places.isEmpty() || hook.ordinal >= 0 && seen++ != hook.ordinal) {
+                        continue;
                     }
-                    case "CALL_ARGUMENT" -> {
-                        Type[] types = Type.getArgumentTypes(target.desc);
-                        int[] temps = spill(types, hook.argument);
-                        loadHandler();
-                        loadSelf();
-                        code.add(new VarInsnNode(types[hook.argument].getOpcode(ILOAD), temps[hook.argument]));
-                        invoke();
-                        for (int a = hook.argument + 1; a < types.length; a++) {
-                            code.add(new VarInsnNode(types[a].getOpcode(ILOAD), temps[a]));
-                        }
-                        method.instructions.insertBefore(target, code);
+                    placed = true;
+                    if (hook.kind.equals("BEFORE_CALL")) {
+                        Placer placer = inside(body);
+                        placer.code.clear();
+                        placer.call();
+                        body.instructions.insertBefore(i, placer.code);
+                        continue;
                     }
-                    case "CALL_RESULT" -> {
-                        Type type = Type.getReturnType(target.desc);
-                        int temp = method.maxLocals;
-                        method.maxLocals += type.getSize();
-                        code.add(new VarInsnNode(type.getOpcode(ISTORE), temp));
-                        loadHandler();
-                        loadSelf();
-                        code.add(new VarInsnNode(type.getOpcode(ILOAD), temp));
-                        invoke();
-                        method.instructions.insert(target, code);
+                    for (Place place : places) {
+                        inside(place.method).change(place.call);
                     }
-                    case "REPLACE_CALL" -> {
-                        List<Type> all = new ArrayList<>(Arrays.asList(Type.getArgumentTypes(target.desc)));
-                        if (target.getOpcode() != INVOKESTATIC) {
-                            all.add(0, Type.getObjectType(target.owner));
-                        }
-                        Type[] types = all.toArray(Type[]::new);
-                        int[] temps = spill(types, 0);
-                        loadHandler();
-                        loadSelf();
-                        for (int a = 0; a < types.length; a++) {
-                            code.add(new VarInsnNode(types[a].getOpcode(ILOAD), temps[a]));
-                        }
-                        invoke();
-                        method.instructions.insertBefore(target, code);
-                        method.instructions.remove(target);
-                    }
-                    default -> throw new IllegalStateException(hook.kind);
                 }
             }
             return placed;
+        }
+
+        private List<MethodNode> bodies() {
+            List<MethodNode> bodies = new ArrayList<>();
+            for (MethodNode m : node.methods) {
+                if (m == method || m.desc.equals(method.desc) && m.name.startsWith(method.name + "$" + WRAPPED)) {
+                    bodies.add(m);
+                }
+            }
+            return bodies;
+        }
+
+        private Placer inside(MethodNode other) {
+            if (other == method) {
+                return this;
+            }
+            Placer placer = new Placer(node, other, hook, kept);
+            placer.wantsSelf = wantsSelf;
+            placer.keep();
+            return placer;
+        }
+
+        private void find(MethodNode in, AbstractInsnNode at, List<Place> places, Set<MethodNode> visited) {
+            if (at instanceof MethodInsnNode call && call.owner.equals(hook.atOwner)
+                    && call.name.equals(hook.atName) && call.desc.equals(hook.atDesc)) {
+                places.add(new Place(in, call));
+                return;
+            }
+            MethodNode moved = movedTo(at);
+            if (moved != null && visited.add(moved)) {
+                for (AbstractInsnNode i : moved.instructions) {
+                    find(moved, i, places, visited);
+                }
+            }
+        }
+
+        private MethodNode movedTo(AbstractInsnNode at) {
+            if (at instanceof MethodInsnNode call && call.owner.equals(owner)
+                    && (call.name.startsWith("redirect$") || call.name.contains(BRIDGE))) {
+                return method(call.name, call.desc);
+            }
+            if (at instanceof InvokeDynamicInsnNode lambda) {
+                for (Object argument : lambda.bsmArgs) {
+                    if (argument instanceof Handle handle && handle.getOwner().equals(owner)
+                            && handle.getName().contains(BRIDGE)) {
+                        return method(handle.getName(), handle.getDesc());
+                    }
+                }
+            }
+            return null;
+        }
+
+        private MethodNode method(String name, String desc) {
+            for (MethodNode m : node.methods) {
+                if (m.name.equals(name) && m.desc.equals(desc)) {
+                    return m;
+                }
+            }
+            return null;
+        }
+
+        private void change(MethodInsnNode target) {
+            code.clear();
+            switch (hook.kind) {
+                case "CALL_ARGUMENT" -> {
+                    Type[] types = Type.getArgumentTypes(target.desc);
+                    int[] temps = spill(types, hook.argument);
+                    loadHandler();
+                    loadSelf();
+                    code.add(new VarInsnNode(types[hook.argument].getOpcode(ILOAD), temps[hook.argument]));
+                    invoke();
+                    for (int a = hook.argument + 1; a < types.length; a++) {
+                        code.add(new VarInsnNode(types[a].getOpcode(ILOAD), temps[a]));
+                    }
+                    method.instructions.insertBefore(target, code);
+                }
+                case "CALL_RESULT" -> {
+                    Type type = Type.getReturnType(target.desc);
+                    int temp = method.maxLocals;
+                    method.maxLocals += type.getSize();
+                    code.add(new VarInsnNode(type.getOpcode(ISTORE), temp));
+                    loadHandler();
+                    loadSelf();
+                    code.add(new VarInsnNode(type.getOpcode(ILOAD), temp));
+                    invoke();
+                    method.instructions.insert(target, code);
+                }
+                case "REPLACE_CALL" -> {
+                    List<Type> all = new ArrayList<>(Arrays.asList(Type.getArgumentTypes(target.desc)));
+                    if (target.getOpcode() != INVOKESTATIC) {
+                        all.add(0, Type.getObjectType(target.owner));
+                    }
+                    Type[] types = all.toArray(Type[]::new);
+                    int[] temps = spill(types, 0);
+                    loadHandler();
+                    loadSelf();
+                    for (int a = 0; a < types.length; a++) {
+                        code.add(new VarInsnNode(types[a].getOpcode(ILOAD), temps[a]));
+                    }
+                    invoke();
+                    method.instructions.insertBefore(target, code);
+                    method.instructions.remove(target);
+                }
+                default -> throw new IllegalStateException(hook.kind);
+            }
         }
 
         private int[] spill(Type[] types, int from) {

@@ -2,12 +2,16 @@ package com.eclipseware.imnotcheatingyouare.client.gui;
 
 import com.eclipseware.imnotcheatingyouare.client.utils.ImGuiTextures;
 import com.mojang.blaze3d.opengl.GlTexture;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.platform.Window;
 import java.nio.ByteBuffer;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.Identifier;
+import org.joml.Vector3f;
+import org.joml.Vector4f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
@@ -15,6 +19,7 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL33;
+import xyz.breadloaf.imguimc.imgui.GameRenderBackend;
 
 public final class PastelShaderBackground {
     public static final Identifier TEXTURE_ID = Identifier.parse("imnotcheatingyouare:dynamic/menu_background");
@@ -84,7 +89,8 @@ public final class PastelShaderBackground {
     private static int timeLocation;
     private static int resolutionLocation;
     private static boolean failed;
-    private static DynamicTexture texture;
+    private static AbstractTexture texture;
+    private static RenderPipeline gamePipeline;
     private static long lastRenderNanos;
     private static int textureWidth;
     private static int textureHeight;
@@ -116,7 +122,11 @@ public final class PastelShaderBackground {
         int height = Math.max(1, fbHeight / 2);
 
         try {
-            if (program == 0 && !createProgram()) {
+            boolean game = GameRenderBackend.needed();
+            if (game && !GameRenderBackend.shaderLoaded("menu_background")) {
+                return false;
+            }
+            if (!game && program == 0 && !createProgram()) {
                 failed = true;
                 return false;
             }
@@ -125,13 +135,19 @@ public final class PastelShaderBackground {
                 if (texture != null) {
                     tm.release(TEXTURE_ID);
                 }
-                texture = new DynamicTexture(() -> "Marlow menu background", width, height, true);
+                texture = game
+                    ? new BackgroundTexture(width, height)
+                    : new DynamicTexture(() -> "Marlow menu background", width, height, true);
                 tm.register(TEXTURE_ID, texture);
                 textureWidth = width;
                 textureHeight = height;
                 if (texture.getTexture() instanceof GlTexture created) {
                     ImGuiTextures.invalidate(created.glId());
                 }
+            }
+            if (game) {
+                drawWithGame(width, height);
+                return true;
             }
             if (!(texture.getTexture() instanceof GlTexture glTexture)) {
                 failed = true;
@@ -149,10 +165,15 @@ public final class PastelShaderBackground {
         if (failed || texture == null) {
             return 0;
         }
-        if (texture.getTexture() instanceof GlTexture glTexture) {
-            return ImGuiTextures.prepare(glTexture.glId(), true);
+        return ImGuiTextures.prepare(ImGuiTextures.glId(texture), true);
+    }
+
+    private static void drawWithGame(int width, int height) {
+        if (gamePipeline == null) {
+            gamePipeline = GameRenderBackend.screenPipeline("menu_background", null, null);
         }
-        return 0;
+        Vector3f values = new Vector3f((System.nanoTime() - START) / 1_000_000_000f, width, height);
+        GameRenderBackend.drawScreen(gamePipeline, texture.getTextureView(), null, new Vector4f(1f), new Vector3f(), values);
     }
 
     private static void draw(int textureId, int width, int height) {
